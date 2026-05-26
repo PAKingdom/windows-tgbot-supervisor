@@ -111,6 +111,10 @@ def load_config() -> dict:
     # /follow 默认参数
     cfg.setdefault("follow_max_seconds", 60)     # 默认观察时长,/follow <name> [seconds] 可覆盖
     cfg.setdefault("follow_interval_sec", 3)     # 每多少秒读一次 log 并 edit message
+    # 日志尺寸监控 (后台 task)
+    cfg.setdefault("log_max_bytes", 50 * 1024 * 1024)   # 单 .log 文件超此尺寸触发动作。0 = 关
+    cfg.setdefault("log_rotate_action", "warn")         # "warn" 只通知 / "cycle" 自动重启 preset (重启会触发 .prev 备份)
+    cfg.setdefault("log_check_interval_sec", 60)        # 多久扫一次所有 .log
 
     cfg["log_dir"]   = str((ROOT / cfg["log_dir"]).resolve())
     cfg["state_dir"] = str((ROOT / cfg["state_dir"]).resolve())
@@ -524,11 +528,22 @@ async def cmd_ls(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cmd_ps(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     cfg = ctx.application.bot_data["cfg"]
     rows = ps_rows(cfg)
+
+    all_names = list(cfg["scripts"].keys())
+    running_names = {r.split()[0] for r in rows if r.strip()}
+    idle_names = [n for n in all_names if n not in running_names]
+
     if not rows:
-        await update.effective_message.reply_text("无运行进程")
+        await update.effective_message.reply_text(
+            f"无运行进程 ({len(all_names)} 个 preset 已注册, /ls 查看)"
+        )
         return
+
     body = html_escape("\n".join(rows))
-    await update.effective_message.reply_html(f"<pre>{body}</pre>")
+    text = f"<pre>{body}</pre>"
+    if idle_names:
+        text += f"\n\n⚪ 未运行: {html_escape(', '.join(idle_names))}"
+    await update.effective_message.reply_html(text)
 
 
 async def _start_and_report(ctx: ContextTypes.DEFAULT_TYPE, cfg: dict, name: str,
@@ -1103,10 +1118,117 @@ async def watch_oneshot(app: Application, name: str) -> None:
             log.warning("oneshot 完成通知发送失败: %s", e)
 
 
+# ====================== Log rotation loop ======================
+
+# 每 preset 的告警冷却 (避免日志超限期间持续刷屏)
+_LOG_WARN_COOLDOWN_SEC = 3600
+
+
+async def _log_rotation_loop(app: Application) -> None:
+    """后台 task: 周期扫所有 preset 的 .log,超 log_max_bytes 触发动作。
+
+    action="warn"  (默认): 给第一个 admin 发警告。每 preset 最多每 1h 一次,文件缩回去后重置冷却
+    action="cycle":        对在跑的 preset 做 stop + spawn (spawn 时旧 .log → .log.prev,新 log 开干净)
+                          没在跑的 preset 跳过
+
+    Windows 子进程一直持有 .log 的 fd,bot 不能直接 rename / truncate 活跃文件 ——
+    这就是为啥 warn 只通知不动手,cycle 必须先 stop 才能挪 log。
+    """
+    cfg = app.bot_data["cfg"]
+    max_bytes = int(cfg.get("log_max_bytes", 0) or 0)
+    interval = float(cfg.get("log_check_interval_sec", 60) or 60)
+    action = (cfg.get("log_rotate_action") or "warn").lower()
+
+    if max_bytes <= 0 or interval <= 0:
+        return  # 关掉
+
+    if action not in ("warn", "cycle"):
+        log.warning("log_rotate_action 必须是 warn 或 cycle,收到 %r,降级 warn", action)
+        action = "warn"
+
+    log.info("log rotation: action=%s max=%dMB every %ds", action, max_bytes // 1024 // 1024, interval)
+
+    last_warn: dict[str, float] = {}
+
+    try:
+        while True:
+            await asyncio.sleep(interval)
+            for name in list(cfg["scripts"].keys()):
+                lp = log_path(cfg, name)
+                if not lp.exists():
+                    continue
+                try:
+                    size = lp.stat().st_size
+                except OSError:
+                    continue
+                if size <= max_bytes:
+                    last_warn.pop(name, None)  # 缩回去重置冷却
+                    continue
+
+                size_mb = size // 1024 // 1024
+                cap_mb = max_bytes // 1024 // 1024
+
+                if action == "cycle":
+                    info = read_state(cfg, name)
+                    if not is_alive_with_cmd(info):
+                        continue  # 没在跑,等下次 /up 自动 .prev 备份
+                    log.info("log rotation cycling %s (size=%dMB > %dMB)", name, size_mb, cap_mb)
+                    if cfg["admin_ids"]:
+                        try:
+                            await app.bot.send_message(
+                                chat_id=cfg["admin_ids"][0],
+                                text=(f"⚠ <b>{html_escape(name)}</b> 日志 {size_mb}MB > {cap_mb}MB,"
+                                      f"自动 cycle 滚动 (旧 log → .prev,新 log 起干净)"),
+                                parse_mode="HTML",
+                            )
+                        except Exception as e:
+                            log.warning("发送 cycle 通知失败: %s", e)
+                    try:
+                        await stop(cfg, name)
+                        ok, msg = spawn(cfg, name)
+                        if not ok:
+                            log.warning("log rotation cycle 重启失败 %s: %s", name, msg)
+                    except Exception as e:
+                        log.exception("log rotation cycle %s 异常: %s", name, e)
+                else:
+                    # warn
+                    now = time.time()
+                    if now - last_warn.get(name, 0) < _LOG_WARN_COOLDOWN_SEC:
+                        continue
+                    last_warn[name] = now
+                    log.warning("log rotation warn: %s size=%dMB > %dMB", name, size_mb, cap_mb)
+                    if cfg["admin_ids"]:
+                        try:
+                            await app.bot.send_message(
+                                chat_id=cfg["admin_ids"][0],
+                                text=(f"⚠ <b>{html_escape(name)}</b> 日志 {size_mb}MB > {cap_mb}MB\n"
+                                      f"动作: warn (只通知,不自动 cycle)\n"
+                                      f"手动处理: <code>/cycle {html_escape(name)}</code> 或改 "
+                                      f"<code>log_rotate_action</code> 为 cycle"),
+                                parse_mode="HTML",
+                            )
+                        except Exception as e:
+                            log.warning("发送 warn 通知失败: %s", e)
+    except asyncio.CancelledError:
+        return
+    except Exception:
+        log.exception("_log_rotation_loop 异常,后台 task 退出")
+
+
 # ====================== Startup ======================
 
 async def post_init(app: Application) -> None:
     cfg = app.bot_data["cfg"]
+
+    # 启动自检: 验证 bot_token + 网络。失败立刻退,不要等用户发消息没响应才发现。
+    try:
+        me = await app.bot.get_me()
+        log.info("connected as @%s (id=%s)", me.username, me.id)
+    except Exception as e:
+        print(f"\n[致命] bot_token 验证失败: {e}\n"
+              f"  - token 错或被 BotFather revoke?\n"
+              f"  - 网络不通 (api.telegram.org)?\n")
+        raise SystemExit(1)
 
     # 注册 / 自动补全菜单 (setMyCommands)。所有打开 bot 私聊的用户都能看到这个列表,
     # 但 handler 仍受 admin_ids 过滤,非 admin 点了也是静默 drop。
@@ -1139,6 +1261,10 @@ async def post_init(app: Application) -> None:
     for name, info in managed.items():
         if info.get("oneshot"):
             app.create_task(watch_oneshot(app, name))
+
+    # 启动日志尺寸监控 (后台 task)
+    if cfg.get("log_max_bytes", 0) > 0 and cfg.get("log_check_interval_sec", 0) > 0:
+        app.create_task(_log_rotation_loop(app))
 
 
 def main() -> None:

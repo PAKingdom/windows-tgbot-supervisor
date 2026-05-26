@@ -76,6 +76,9 @@
 | `follow_interval_sec` | 否 | 默认 3。`/follow` 每多少秒读 log + 编辑消息一次。低于 1 会被 Telegram 频繁罚 429 |
 | `sensitive_keys` | 否 | `/config` 时哪些字段名(case-insensitive 子串)只显示"已配置"。缺省 `["key","token","secret","password"]`,写了就完全覆盖。空数组 `[]` 表示"不隐藏任何字段" |
 | `app_config` | 否 | 可选业务配置 `{path, label}`,声明后 `/config <无点号 key>` 能改这个 JSON 文件的顶层字段。不写则 `/config` 只能改 preset vars |
+| `log_max_bytes` | 否 | 默认 `52428800` (50MB)。后台 task 周期扫所有 `.log`,超此尺寸触发 `log_rotate_action`。设 `0` 关掉监控 |
+| `log_rotate_action` | 否 | 默认 `"warn"`。`"warn"` 只给第一个 admin 发通知 + cooldown 1h;`"cycle"` 自动 `/cycle` 那个 preset (重启时旧 log → .prev,新 log 起干净) —— **会打断子进程**,只对接受重启的脚本用 |
+| `log_check_interval_sec` | 否 | 默认 60。多久扫一次所有 `.log`。设 `0` 关掉监控 |
 | `scripts.<name>.cmd` | 是 | 完整命令行,**数组**形式(不要写 `"python worker.py --watch"` 这种字符串,会被当成单个文件名) |
 | `scripts.<name>.vars` | 否 | 模板替换 `{key}` 用的初始值。`/config <preset>.<key> <值>` 在线改 |
 | `scripts.<name>.var_notes` | 否 | 给每个 var 配人类可读说明,`/config` 一览时展示 |

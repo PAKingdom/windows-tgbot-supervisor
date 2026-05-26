@@ -12,6 +12,9 @@
   "follow_max_seconds": 60,
   "follow_interval_sec": 3,
   "sensitive_keys": ["key", "token", "secret", "password"],
+  "log_max_bytes": 52428800,
+  "log_rotate_action": "warn",
+  "log_check_interval_sec": 60,
 
   "_app_config_help_": "可选: 业务侧 JSON 配置文件。配上后 /config <无点号key> 能在线改它顶层字段;不配只能改下面的 preset vars。",
   "_app_config_example_": {"path": "config.json", "label": "业务配置"},
