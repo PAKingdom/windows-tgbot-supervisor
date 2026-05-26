@@ -1,0 +1,31 @@
+{
+  "_comment_": "通用 tgbot 模板。tgbot.py 与具体业务无关,把你要管的命令登记成 scripts 下的 preset 即可。",
+
+  "bot_token": "在这里填 BotFather 给你的 token,或留空走 TGBOT_TOKEN 环境变量",
+  "admin_ids": [
+    123456789
+  ],
+  "stop_timeout_sec": 5,
+  "log_dir": "logs",
+  "state_dir": "state",
+  "post_up_delay_sec": 3,
+  "follow_max_seconds": 60,
+  "follow_interval_sec": 3,
+  "sensitive_keys": ["key", "token", "secret", "password"],
+
+  "_app_config_help_": "可选: 业务侧 JSON 配置文件。配上后 /config <无点号key> 能在线改它顶层字段;不配只能改下面的 preset vars。",
+  "_app_config_example_": {"path": "config.json", "label": "业务配置"},
+
+  "scripts": {
+    "_help_": "每个 key 是一个 preset 名,/up <name> 启动。cmd 是数组形式的完整命令行。可选 vars (模板替换) + var_notes (人类可读说明) + oneshot (true=跑完自动清理) + cwd。",
+
+    "echo_test": {
+      "cmd": ["python", "-c", "import time, sys; print(f'hello {sys.argv[1]}'); time.sleep(10)", "{name}"],
+      "vars": {"name": "world"},
+      "var_notes": {"name": "招呼对象 (验证 supervisor 链路 + var 替换是否工作)"},
+      "cwd": ".",
+      "oneshot": true,
+      "description": "冒烟测试: 10 秒内 print 一句话,验证 spawn / log 捕获 / oneshot 完成通知都正常"
+    }
+  }
+}

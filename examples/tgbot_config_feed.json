@@ -1,0 +1,55 @@
+{
+  "_comment_": "真实使用案例: 用 tgbot 管 FEED 工作流 (feed_check.py + feed_seed.py + feed_pull.py)。把这份拷贝成根目录的 tgbot_config.json,填上自己的 bot_token + admin_ids 即可。",
+
+  "bot_token": "填你的 BotFather token,或留空走 TGBOT_TOKEN 环境变量",
+  "admin_ids": [
+    123456789
+  ],
+
+  "stop_timeout_sec": 5,
+  "log_dir": "logs",
+  "state_dir": "state",
+  "post_up_delay_sec": 3,
+  "follow_max_seconds": 60,
+  "follow_interval_sec": 3,
+  "sensitive_keys": ["key", "token", "secret", "password"],
+
+  "app_config": {
+    "path": "config.json",
+    "label": "FEED 业务配置"
+  },
+
+  "scripts": {
+    "checker": {
+      "cmd": ["python", "feed_check.py", "--watch", "--delete-invalid", "--interval", "{interval}", "--hold-exhausted"],
+      "vars": {"interval": 600},
+      "var_notes": {"interval": "测活轮询间隔(秒) 300=5分钟 600=10分钟"},
+      "cwd": ".",
+      "description": "测活轮询: 自动删 401 死源 + 周限/日限耗尽暂存"
+    },
+
+    "uploader": {
+      "cmd": ["python", "feed_seed.py", "--auto", "--watch", "--threshold", "{threshold}", "--interval", "{interval}", "--hold-exhausted"],
+      "vars": {"threshold": 50, "interval": 300},
+      "var_notes": {
+        "threshold": "活源低于此值时触发补源 (单位:个)",
+        "interval": "补源检查间隔(秒) 300=5分钟"
+      },
+      "cwd": ".",
+      "description": "自动补源轮询: 活源 < threshold 时触发上传补足 + 耗尽暂存"
+    },
+
+    "feed_pull5_any": {
+      "cmd": ["python", "feed_pull.py", "--count", "{count}", "--delete-source", "--search", "{search}", "--email-suffix", "{suffix}"],
+      "vars": {"count": 5, "search": "", "suffix": ""},
+      "var_notes": {
+        "count": "本次拉源数量",
+        "search": "FEED 服务端关键词模糊筛 (空=不筛)",
+        "suffix": "邮箱后缀客户端精确筛 (空=不筛)"
+      },
+      "cwd": ".",
+      "oneshot": true,
+      "description": "无视筛选随便抓 N 个可用源 (拉完会从 FEED 删源)"
+    }
+  }
+}

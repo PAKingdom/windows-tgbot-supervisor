@@ -1,0 +1,25 @@
+# === 用户敏感配置 (含 bot_token / admin_ids) ===
+tgbot_config.json
+
+# === 运行时状态 / 日志 ===
+state/
+logs/
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.venv/
+venv/
+env/
+
+# === IDE / OS ===
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# === Claude Code 本地 ===
+.claude/
